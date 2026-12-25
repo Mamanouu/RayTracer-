@@ -16,7 +16,7 @@ r = float(w) / h
 S = (-1., -1. / r, 1., 1. / r)
 
 
-def rendu_base(fichier="figure_Initiale.png"):
+def rendu_base(fichier=r"images\0-figure_Initiale.png"):
     t0 = time.perf_counter()
     img = np.zeros((h, w, 3))
     for i, x in enumerate(np.linspace(S[0], S[2], w)):

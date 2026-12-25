@@ -1,4 +1,8 @@
 import math
+import time
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
 
 w, h = 800, 600
@@ -28,23 +32,25 @@ def rayAt(ray, t):
     return ray["origin"] + t * ray["direction"]
 
 
-def create_Sphere(C_obj, R, i):
-    """Sphère de centre C_obj, rayon R et index i."""
+def create_Sphere(C_obj, R, i, ambient=(0.2, 0.2, 0.2)):
+    """Sphère de centre C_obj, rayon R, index i et couleur ambiante."""
     return {
         "type": "sphere",
         "center": np.asarray(C_obj, dtype=float),
         "radius": float(R),
         "index": i,
+        "ambient": np.asarray(ambient, dtype=float),
     }
 
 
-def create_Plane(P, n, i):
-    """Plan passant par P, de normale unitaire n et index i."""
+def create_Plane(P, n, i, ambient=(0.2, 0.2, 0.2)):
+    """Plan passant par P, de normale unitaire n, index i et couleur ambiante."""
     return {
         "type": "plane",
         "position": np.asarray(P, dtype=float),
         "normal": normalize(n),
         "index": i,
+        "ambient": np.asarray(ambient, dtype=float),
     }
 
 
@@ -91,3 +97,44 @@ def intersect_Scene(ray, obj):
     if obj["type"] == "plane":
         return intersect_Plane(ray, obj)
     return np.inf
+
+
+def trace_ray(ray, scene_objs):
+    """Renvoie (obj, P, N, col_ray) pour l'intersection la plus proche, ou None."""
+    obj_min, t_min = None, np.inf
+    for obj in scene_objs:
+        t = intersect_Scene(ray, obj)
+        if t < t_min:
+            obj_min, t_min = obj, t
+    if obj_min is None:
+        return None
+    P = rayAt(ray, t_min)
+    N = get_Normal(obj_min, P)
+    return obj_min, P, N, obj_min["ambient"]
+
+
+def build_scene():
+    return [
+        create_Plane([0, -0.5, 0], [0, 1, 0], 0, ambient=[0.35, 0.35, 0.40]),
+        create_Sphere([0.10, 0, -1], 0.5, 1, ambient=[0.10, 0.25, 0.60]),
+        create_Sphere([-0.95, -0.15, -1.5], 0.35, 2, ambient=[0.60, 0.15, 0.15]),
+        create_Sphere([0.72, -0.3, -0.45], 0.2, 3, ambient=[0.60, 0.45, 0.10]),
+    ]
+
+
+def rendu_ambiant(fichier=r"images\1-rendu_image_ambiant.png"):
+    t0 = time.perf_counter()
+    scene_objs = build_scene()
+    img = np.zeros((h, w, 3))
+    for i, x in enumerate(np.linspace(S[0], S[2], w)):
+        for j, y in enumerate(np.linspace(S[1], S[3], h)):
+            ray = create_Ray(C, np.array([x, y, 0.]) - C)
+            res = trace_ray(ray, scene_objs)
+            if res is not None:
+                img[h - j - 1, i] = np.clip(res[3], 0., 1.)
+    plt.imsave(fichier, img)
+    print(f"{fichier} généré en {time.perf_counter() - t0:.3f} s")
+
+
+if __name__ == "__main__":
+    rendu_ambiant()
