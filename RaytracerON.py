@@ -8,6 +8,7 @@ import numpy as np
 w, h = 800, 600
 acne_eps = 1e-4
 materialShininess = 50
+depth_max = 3
 C = np.array([0., 0.1, 1.1])
 Q = np.array([0., 0.3, 0.])
 r = float(w) / h
@@ -41,8 +42,9 @@ def rayAt(ray, t):
     return ray["origin"] + t * ray["direction"]
 
 
-def create_Sphere(C_obj, R, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6), specular=(1., 1., 1.)):
-    """Sphère avec composantes ambiante, diffuse et spéculaire."""
+def create_Sphere(C_obj, R, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6),
+                  specular=(1., 1., 1.), reflection=0.):
+    """Sphère avec composantes ambiante, diffuse, spéculaire et réflexion."""
     return {
         "type": "sphere",
         "center": np.asarray(C_obj, dtype=float),
@@ -51,11 +53,13 @@ def create_Sphere(C_obj, R, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6),
         "ambient": np.asarray(ambient, dtype=float),
         "diffuse": np.asarray(diffuse, dtype=float),
         "specular": np.asarray(specular, dtype=float),
+        "reflection": float(reflection),
     }
 
 
-def create_Plane(P, n, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6), specular=(1., 1., 1.)):
-    """Plan avec composantes ambiante, diffuse et spéculaire."""
+def create_Plane(P, n, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6),
+                 specular=(1., 1., 1.), reflection=0.):
+    """Plan avec composantes ambiante, diffuse, spéculaire et réflexion."""
     return {
         "type": "plane",
         "position": np.asarray(P, dtype=float),
@@ -64,6 +68,7 @@ def create_Plane(P, n, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6), spec
         "ambient": np.asarray(ambient, dtype=float),
         "diffuse": np.asarray(diffuse, dtype=float),
         "specular": np.asarray(specular, dtype=float),
+        "reflection": float(reflection),
     }
 
 
@@ -153,29 +158,50 @@ def trace_ray(ray, scene_objs):
     return obj_min, P, N, col_ray
 
 
+def reflected_ray(dirRay, N):
+    """Direction réfléchie : d' = d - 2 (d.n) n."""
+    return dirRay - 2. * np.dot(dirRay, N) * N
+
+
+def compute_reflection(rayTest, depth_max_val, col, scene_objs):
+    """Suit le rayon réfléchi jusqu'à depth_max_val rebonds."""
+    c = 1.
+    for _ in range(depth_max_val):
+        res = trace_ray(rayTest, scene_objs)
+        if res is None:
+            break
+        obj, M, N, col_ray = res
+        col = col + c * col_ray
+        if obj["reflection"] == 0:
+            break
+        d = rayTest["direction"]
+        rayTest = create_Ray(M + acne_eps * N, reflected_ray(d, N))
+        c *= obj["reflection"]
+    return col
+
+
 def build_scene():
     blanc = [1., 1., 1.]
     return [
-        create_Plane([0, -0.5, 0], [0, 1, 0], 0, [0.35, 0.35, 0.40], [0.75, 0.75, 0.80], [0.3, 0.3, 0.3]),
-        create_Sphere([0.10, 0, -1], 0.5, 1, [0.10, 0.25, 0.60], [0.10, 0.25, 0.85], blanc),
-        create_Sphere([-0.95, -0.15, -1.5], 0.35, 2, [0.60, 0.15, 0.15], [0.85, 0.15, 0.12], blanc),
-        create_Sphere([0.72, -0.3, -0.45], 0.2, 3, [0.60, 0.45, 0.10], [0.95, 0.65, 0.10], blanc),
+        create_Plane([0, -0.5, 0], [0, 1, 0], 0, [0.35, 0.35, 0.40], [0.75, 0.75, 0.80], [0.3, 0.3, 0.3], 0.25),
+        create_Sphere([0.10, 0, -1], 0.5, 1, [0.10, 0.25, 0.60], [0.10, 0.25, 0.85], blanc, 0.35),
+        create_Sphere([-0.95, -0.15, -1.5], 0.35, 2, [0.60, 0.15, 0.15], [0.85, 0.15, 0.12], blanc, 0.35),
+        create_Sphere([0.72, -0.3, -0.45], 0.2, 3, [0.60, 0.45, 0.10], [0.95, 0.65, 0.10], blanc, 0.35),
     ]
 
 
-def rendu_ombres(fichier=r"images\4-ombres-acne.png"):
+def rendu_reflexions(fichier=r"images\5-reflexions.png"):
     t0 = time.perf_counter()
     scene_objs = build_scene()
     img = np.zeros((h, w, 3))
     for i, x in enumerate(np.linspace(S[0], S[2], w)):
         for j, y in enumerate(np.linspace(S[1], S[3], h)):
             ray = create_Ray(C, np.array([x, y, 0.]) - C)
-            res = trace_ray(ray, scene_objs)
-            if res is not None:
-                img[h - j - 1, i] = np.clip(res[3], 0., 1.)
+            col = compute_reflection(ray, depth_max, np.zeros(3), scene_objs)
+            img[h - j - 1, i] = np.clip(col, 0., 1.)
     plt.imsave(fichier, img)
     print(f"{fichier} généré en {time.perf_counter() - t0:.3f} s")
 
 
 if __name__ == "__main__":
-    rendu_ombres()
+    rendu_reflexions()
