@@ -1,4 +1,6 @@
 import math
+from multiprocessing import Pool
+import os
 import time
 import matplotlib
 matplotlib.use("Agg")
@@ -11,8 +13,18 @@ materialShininess = 50
 depth_max = 3
 C = np.array([0., 0.1, 1.1])
 Q = np.array([0., 0.3, 0.])
-r = float(w) / h
-S = (-1., -1. / r, 1., 1. / r)
+
+CONFIG = {
+    "modele": "blinn",          # "ambiant", "lambert", "blinn"
+    "ombres": True,             # True / False
+    "reflexions": True,         # True / False
+    "antialiasing": False,       # True / False
+    "aa_adaptatif": True,       # True = contours uniquement, False = uniforme
+    "multiprocessing": True,    # True / False
+    "n_aa": 3,                  # grille n x n
+    "seuil_aa": 0.08,           # seuil de gradient RGB pour AA adaptatif
+    "workers": None,            # None = tous les cœurs CPU, ou entier
+}
 
 Light = {
     "position": np.array([5., 5., 0.]),
@@ -113,14 +125,17 @@ def intersect_Scene(ray, obj):
     return np.inf
 
 
-def eclairage(obj, light, P):
-    """Modèle de Blinn-Phong (formules 3.1 et 3.2)."""
+def eclairage(obj, light, P, cfg):
+    """Éclairage ambiant, Lambert ou Blinn-Phong selon cfg['modele']."""
+    col = obj["ambient"] * light["ambient"]
+    if cfg["modele"] == "ambiant":
+        return col
     N = get_Normal(obj, P)
     l = normalize(light["position"] - P)
-    c = normalize(C - P)
     ndotl = max(np.dot(l, N), 0.)
-    col = obj["ambient"] * light["ambient"] + obj["diffuse"] * light["diffuse"] * ndotl
-    if ndotl > 0:
+    col = col + obj["diffuse"] * light["diffuse"] * ndotl
+    if cfg["modele"] == "blinn" and ndotl > 0:
+        c = normalize(C - P)
         h = normalize(l + c)
         ndoth = max(np.dot(h, N), 0.)
         col = col + obj["specular"] * light["specular"] * (ndoth ** (materialShininess / 4.))
@@ -140,7 +155,7 @@ def Is_in_Shadow(obj, P, N, scene_objs):
     return False
 
 
-def trace_ray(ray, scene_objs):
+def trace_ray(ray, scene_objs, cfg):
     """Renvoie (obj, P, N, col_ray) pour l'intersection la plus proche, ou None."""
     obj_min, t_min = None, np.inf
     for obj in scene_objs:
@@ -151,10 +166,10 @@ def trace_ray(ray, scene_objs):
         return None
     P = rayAt(ray, t_min)
     N = get_Normal(obj_min, P)
-    if Is_in_Shadow(obj_min, P, N, scene_objs):
+    if cfg["ombres"] and Is_in_Shadow(obj_min, P, N, scene_objs):
         col_ray = obj_min["ambient"] * Light["ambient"]
     else:
-        col_ray = eclairage(obj_min, Light, P)
+        col_ray = eclairage(obj_min, Light, P, cfg)
     return obj_min, P, N, col_ray
 
 
@@ -163,11 +178,14 @@ def reflected_ray(dirRay, N):
     return dirRay - 2. * np.dot(dirRay, N) * N
 
 
-def compute_reflection(rayTest, depth_max_val, col, scene_objs):
-    """Suit le rayon réfléchi jusqu'à depth_max_val rebonds."""
+def compute_reflection(rayTest, depth_max_val, col, scene_objs, cfg):
+    """Suit le rayon réfléchi jusqu'à depth_max_val rebonds si activé."""
+    if not cfg["reflexions"]:
+        res = trace_ray(rayTest, scene_objs, cfg)
+        return col if res is None else col + res[3]
     c = 1.
     for _ in range(depth_max_val):
-        res = trace_ray(rayTest, scene_objs)
+        res = trace_ray(rayTest, scene_objs, cfg)
         if res is None:
             break
         obj, M, N, col_ray = res
@@ -180,18 +198,43 @@ def compute_reflection(rayTest, depth_max_val, col, scene_objs):
     return col
 
 
-def couleur_pixel(x, y, scene_objs):
+# --- Contexte worker multiprocessing ---
+_CTX = None
+
+
+def _init_worker(ctx):
+    global _CTX
+    _CTX = ctx
+
+
+def _couleur_point(x, y, ctx):
+    scene_objs, cfg = ctx
     ray = create_Ray(C, np.array([x, y, 0.]) - C)
-    return compute_reflection(ray, depth_max, np.zeros(3), scene_objs)
+    return compute_reflection(ray, depth_max, np.zeros(3), scene_objs, cfg)
 
 
-def _sample_grid(x, y, pas, n_aa, scene_objs):
-    offsets = [((k + 0.5) / n_aa - 0.5) * pas for k in range(n_aa)]
-    acc = np.zeros(3)
-    for dx in offsets:
-        for dy in offsets:
-            acc += couleur_pixel(x + dx, y + dy, scene_objs)
-    return acc / (n_aa * n_aa)
+def _calculer_colonne(task):
+    x, ys_sub, n, pas = task
+    if len(ys_sub) == 0:
+        return []
+    if n <= 1:
+        return [_couleur_point(x, y, _CTX) for y in ys_sub]
+    offsets = [((k + 0.5) / n - 0.5) * pas for k in range(n)]
+    inv_n2 = 1.0 / (n * n)
+    out = []
+    for y in ys_sub:
+        acc = np.zeros(3)
+        for dx in offsets:
+            for dy in offsets:
+                acc += _couleur_point(x + dx, y + dy, _CTX)
+        out.append(acc * inv_n2)
+    return out
+
+
+def _exec_colonnes(tasks, pool):
+    if pool is not None:
+        return list(pool.imap(_calculer_colonne, tasks, chunksize=4))
+    return [_calculer_colonne(t) for t in tasks]
 
 
 def build_scene():
@@ -204,48 +247,94 @@ def build_scene():
     ]
 
 
-
-def rendu_aa_adaptatif(fichier=r"images\6-AA_adaptatif.png", n_aa=3, seuil=0.08, largeur=w):
-    t0 = time.perf_counter()
+def rendu(fichier, scene_objs, cfg=CONFIG, largeur=w):
+    t_total = time.perf_counter()
     hauteur = largeur * 3 // 4
     ratio = float(largeur) / hauteur
     S_loc = (-1., -1. / ratio, 1., 1. / ratio)
     xs = np.linspace(S_loc[0], S_loc[2], largeur)
     ys = np.linspace(S_loc[1], S_loc[3], hauteur)
     pas = xs[1] - xs[0]
-    scene_objs = build_scene()
     img = np.zeros((hauteur, largeur, 3))
 
-    # Passe 1 : 1 rayon par pixel
-    t_p1 = time.perf_counter()
-    for i, x in enumerate(xs):
-        for j, y in enumerate(ys):
-            img[hauteur - j - 1, i] = np.clip(couleur_pixel(x, y, scene_objs), 0., 1.)
-    dt_p1 = time.perf_counter() - t_p1
+    ctx = (scene_objs, cfg)
+    pool = None
+    if cfg["multiprocessing"]:
+        n_workers = cfg["workers"] or os.cpu_count()
+        pool = Pool(processes=n_workers, initializer=_init_worker, initargs=(ctx,))
+    else:
+        _init_worker(ctx)
 
-    # Détection des contours
-    mask = np.zeros((hauteur, largeur), dtype=bool)
-    dv = np.abs(img[1:] - img[:-1]).max(axis=2) > seuil
-    dh = np.abs(img[:, 1:] - img[:, :-1]).max(axis=2) > seuil
-    mask[1:] |= dv
-    mask[:-1] |= dv
-    mask[:, 1:] |= dh
-    mask[:, :-1] |= dh
+    t_p1 = t_p2 = 0.0
+    taux_aa = 0.0
 
-    # Passe 2 : n x n rayons uniquement sur les pixels marqués
-    t_p2 = time.perf_counter()
-    for i, x in enumerate(xs):
-        for j, y in enumerate(ys):
-            if mask[hauteur - j - 1, i]:
-                img[hauteur - j - 1, i] = np.clip(_sample_grid(x, y, pas, n_aa, scene_objs), 0., 1.)
-    dt_p2 = time.perf_counter() - t_p2
+    try:
+        t0 = time.perf_counter()
+        if cfg["antialiasing"] and not cfg["aa_adaptatif"] and cfg["n_aa"] > 1:
+            # AA uniforme direct
+            tasks = [(x, ys, cfg["n_aa"], pas) for x in xs]
+            for i, col in enumerate(_exec_colonnes(tasks, pool)):
+                img[::-1, i] = col
+            taux_aa = 100.0
+            t_p1 = time.perf_counter() - t0
+        else:
+            # Passe 1 : 1 rayon / pixel
+            tasks_1 = [(x, ys, 1, pas) for x in xs]
+            for i, col in enumerate(_exec_colonnes(tasks_1, pool)):
+                img[::-1, i] = col
+            t_p1 = time.perf_counter() - t0
 
-    plt.imsave(fichier, img)
-    dt = time.perf_counter() - t0
-    taux = 100.0 * float(mask.mean())
-    print(f"{fichier} (AA adaptatif {n_aa}x{n_aa}, {taux:.1f}% pixels) : {dt:.3f} s (p1={dt_p1:.3f}s, p2={dt_p2:.3f}s)")
-    return dt
+            # Passe 2 : AA adaptatif
+            if cfg["antialiasing"] and cfg["n_aa"] > 1:
+                t0 = time.perf_counter()
+                vue = np.clip(img, 0., 1.)
+                seuil = cfg["seuil_aa"]
+                mask = np.zeros((hauteur, largeur), dtype=bool)
+                dv = np.abs(vue[1:] - vue[:-1]).max(axis=2) > seuil
+                dh = np.abs(vue[:, 1:] - vue[:, :-1]).max(axis=2) > seuil
+                mask[1:] |= dv
+                mask[:-1] |= dv
+                mask[:, 1:] |= dh
+                mask[:, :-1] |= dh
+                mask_ys = mask[::-1]
+                taux_aa = 100.0 * float(mask.mean())
+
+                tasks_2 = [(x, ys[mask_ys[:, i]], cfg["n_aa"], pas) for i, x in enumerate(xs)]
+                for i, col in enumerate(_exec_colonnes(tasks_2, pool)):
+                    if col:
+                        img[::-1, i][mask_ys[:, i]] = col
+                t_p2 = time.perf_counter() - t0
+    finally:
+        if pool is not None:
+            pool.close()
+            pool.join()
+
+    t0 = time.perf_counter()
+    plt.imsave(fichier, np.clip(img, 0., 1.))
+    t_save = time.perf_counter() - t0
+    t_total = time.perf_counter() - t_total
+
+    mode_aa = "off" if not cfg["antialiasing"] else ("adaptatif" if cfg["aa_adaptatif"] else "uniforme")
+    print(
+        f"{fichier:<26} | mp={str(cfg['multiprocessing']):<5} | aa={mode_aa:<9} "
+        f"({taux_aa:5.1f}%) | p1={t_p1:.3f}s | p2={t_p2:.3f}s | save={t_save:.3f}s | total={t_total:.3f}s"
+    )
+    return t_total
+
+
+def comparer_temps(scene_objs, largeur=400):
+    scenarios = [
+        ("seq_no_aa", {"multiprocessing": False, "antialiasing": False}),
+        ("mp_no_aa", {"multiprocessing": True, "antialiasing": False}),
+        ("mp_aa_unif", {"multiprocessing": True, "antialiasing": True, "aa_adaptatif": False}),
+        ("mp_aa_adap", {"multiprocessing": True, "antialiasing": False, "aa_adaptatif": True}),
+    ]
+    resultats = {}
+    for nom, overrides in scenarios:
+        cfg = {**CONFIG, **overrides}
+        resultats[nom] = rendu(fr"images\bench_{nom}.png", scene_objs, cfg=cfg, largeur=largeur)
 
 
 if __name__ == "__main__":
-    t_a = rendu_aa_adaptatif(n_aa=3, largeur=400)
+    scene_sujet = build_scene()
+    comparer_temps(scene_sujet, largeur=400)
