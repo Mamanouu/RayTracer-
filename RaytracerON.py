@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 w, h = 800, 600
+acne_eps = 1e-4
 materialShininess = 50
 C = np.array([0., 0.1, 1.1])
 Q = np.array([0., 0.3, 0.])
@@ -121,6 +122,19 @@ def eclairage(obj, light, P):
     return col
 
 
+def Is_in_Shadow(obj, P, N, scene_objs):
+    """True si un autre objet occulte la lumière entre P et Light."""
+    PL = Light["position"] - P
+    dist_light = np.linalg.norm(PL)
+    PE = P + acne_eps * N
+    ray_shadow = create_Ray(PE, PL / dist_light)
+    for obj_test in scene_objs:
+        if obj_test["index"] != obj["index"]:
+            if intersect_Scene(ray_shadow, obj_test) < dist_light:
+                return True
+    return False
+
+
 def trace_ray(ray, scene_objs):
     """Renvoie (obj, P, N, col_ray) pour l'intersection la plus proche, ou None."""
     obj_min, t_min = None, np.inf
@@ -132,7 +146,11 @@ def trace_ray(ray, scene_objs):
         return None
     P = rayAt(ray, t_min)
     N = get_Normal(obj_min, P)
-    return obj_min, P, N, eclairage(obj_min, Light, P)
+    if Is_in_Shadow(obj_min, P, N, scene_objs):
+        col_ray = obj_min["ambient"] * Light["ambient"]
+    else:
+        col_ray = eclairage(obj_min, Light, P)
+    return obj_min, P, N, col_ray
 
 
 def build_scene():
@@ -145,7 +163,7 @@ def build_scene():
     ]
 
 
-def rendu_blinn_phong(fichier=r"images\3-blinn_phong.png"):
+def rendu_ombres(fichier=r"images\4-ombres-acne.png"):
     t0 = time.perf_counter()
     scene_objs = build_scene()
     img = np.zeros((h, w, 3))
@@ -160,4 +178,4 @@ def rendu_blinn_phong(fichier=r"images\3-blinn_phong.png"):
 
 
 if __name__ == "__main__":
-    rendu_blinn_phong()
+    rendu_ombres()
