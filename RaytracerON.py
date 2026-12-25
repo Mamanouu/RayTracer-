@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 import math
 import time
 import matplotlib
@@ -8,6 +6,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 w, h = 800, 600
+materialShininess = 50
 C = np.array([0., 0.1, 1.1])
 Q = np.array([0., 0.3, 0.])
 r = float(w) / h
@@ -17,6 +16,7 @@ Light = {
     "position": np.array([5., 5., 0.]),
     "ambient": np.array([0.05, 0.05, 0.05]),
     "diffuse": np.array([1., 1., 1.]),
+    "specular": np.array([1., 1., 1.]),
 }
 
 
@@ -40,8 +40,8 @@ def rayAt(ray, t):
     return ray["origin"] + t * ray["direction"]
 
 
-def create_Sphere(C_obj, R, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6)):
-    """Sphère avec composantes ambiante et diffuse."""
+def create_Sphere(C_obj, R, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6), specular=(1., 1., 1.)):
+    """Sphère avec composantes ambiante, diffuse et spéculaire."""
     return {
         "type": "sphere",
         "center": np.asarray(C_obj, dtype=float),
@@ -49,11 +49,12 @@ def create_Sphere(C_obj, R, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6))
         "index": i,
         "ambient": np.asarray(ambient, dtype=float),
         "diffuse": np.asarray(diffuse, dtype=float),
+        "specular": np.asarray(specular, dtype=float),
     }
 
 
-def create_Plane(P, n, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6)):
-    """Plan avec composantes ambiante et diffuse."""
+def create_Plane(P, n, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6), specular=(1., 1., 1.)):
+    """Plan avec composantes ambiante, diffuse et spéculaire."""
     return {
         "type": "plane",
         "position": np.asarray(P, dtype=float),
@@ -61,6 +62,7 @@ def create_Plane(P, n, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6)):
         "index": i,
         "ambient": np.asarray(ambient, dtype=float),
         "diffuse": np.asarray(diffuse, dtype=float),
+        "specular": np.asarray(specular, dtype=float),
     }
 
 
@@ -106,11 +108,17 @@ def intersect_Scene(ray, obj):
 
 
 def eclairage(obj, light, P):
-    """Modèle diffus de Lambert (formule 3.1)."""
+    """Modèle de Blinn-Phong (formules 3.1 et 3.2)."""
     N = get_Normal(obj, P)
     l = normalize(light["position"] - P)
+    c = normalize(C - P)
     ndotl = max(np.dot(l, N), 0.)
-    return obj["ambient"] * light["ambient"] + obj["diffuse"] * light["diffuse"] * ndotl
+    col = obj["ambient"] * light["ambient"] + obj["diffuse"] * light["diffuse"] * ndotl
+    if ndotl > 0:
+        h = normalize(l + c)
+        ndoth = max(np.dot(h, N), 0.)
+        col = col + obj["specular"] * light["specular"] * (ndoth ** (materialShininess / 4.))
+    return col
 
 
 def trace_ray(ray, scene_objs):
@@ -128,15 +136,16 @@ def trace_ray(ray, scene_objs):
 
 
 def build_scene():
+    blanc = [1., 1., 1.]
     return [
-        create_Plane([0, -0.5, 0], [0, 1, 0], 0, [0.35, 0.35, 0.40], [0.75, 0.75, 0.80]),
-        create_Sphere([0.10, 0, -1], 0.5, 1, [0.10, 0.25, 0.60], [0.10, 0.25, 0.85]),
-        create_Sphere([-0.95, -0.15, -1.5], 0.35, 2, [0.60, 0.15, 0.15], [0.85, 0.15, 0.12]),
-        create_Sphere([0.72, -0.3, -0.45], 0.2, 3, [0.60, 0.45, 0.10], [0.95, 0.65, 0.10]),
+        create_Plane([0, -0.5, 0], [0, 1, 0], 0, [0.35, 0.35, 0.40], [0.75, 0.75, 0.80], [0.3, 0.3, 0.3]),
+        create_Sphere([0.10, 0, -1], 0.5, 1, [0.10, 0.25, 0.60], [0.10, 0.25, 0.85], blanc),
+        create_Sphere([-0.95, -0.15, -1.5], 0.35, 2, [0.60, 0.15, 0.15], [0.85, 0.15, 0.12], blanc),
+        create_Sphere([0.72, -0.3, -0.45], 0.2, 3, [0.60, 0.45, 0.10], [0.95, 0.65, 0.10], blanc),
     ]
 
 
-def rendu_lambert(fichier=r"images\2-lambert.png"):
+def rendu_blinn_phong(fichier=r"images\3-blinn_phong.png"):
     t0 = time.perf_counter()
     scene_objs = build_scene()
     img = np.zeros((h, w, 3))
@@ -151,4 +160,4 @@ def rendu_lambert(fichier=r"images\2-lambert.png"):
 
 
 if __name__ == "__main__":
-    rendu_lambert()
+    rendu_blinn_phong()
