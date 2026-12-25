@@ -185,6 +185,15 @@ def couleur_pixel(x, y, scene_objs):
     return compute_reflection(ray, depth_max, np.zeros(3), scene_objs)
 
 
+def _sample_grid(x, y, pas, n_aa, scene_objs):
+    offsets = [((k + 0.5) / n_aa - 0.5) * pas for k in range(n_aa)]
+    acc = np.zeros(3)
+    for dx in offsets:
+        for dy in offsets:
+            acc += couleur_pixel(x + dx, y + dy, scene_objs)
+    return acc / (n_aa * n_aa)
+
+
 def build_scene():
     blanc = [1., 1., 1.]
     return [
@@ -195,7 +204,8 @@ def build_scene():
     ]
 
 
-def rendu_aa_uniforme(fichier=r"images\6-AA_uniforme.png", n_aa=3, largeur=w):
+
+def rendu_aa_adaptatif(fichier=r"images\6-AA_adaptatif.png", n_aa=3, seuil=0.08, largeur=w):
     t0 = time.perf_counter()
     hauteur = largeur * 3 // 4
     ratio = float(largeur) / hauteur
@@ -203,29 +213,39 @@ def rendu_aa_uniforme(fichier=r"images\6-AA_uniforme.png", n_aa=3, largeur=w):
     xs = np.linspace(S_loc[0], S_loc[2], largeur)
     ys = np.linspace(S_loc[1], S_loc[3], hauteur)
     pas = xs[1] - xs[0]
-    offsets = [((k + 0.5) / n_aa - 0.5) * pas for k in range(n_aa)] if n_aa > 1 else [0.0]
-    inv_n2 = 1.0 / (len(offsets) ** 2)
-
     scene_objs = build_scene()
     img = np.zeros((hauteur, largeur, 3))
+
+    # Passe 1 : 1 rayon par pixel
+    t_p1 = time.perf_counter()
     for i, x in enumerate(xs):
         for j, y in enumerate(ys):
-            if n_aa <= 1:
-                col = couleur_pixel(x, y, scene_objs)
-            else:
-                acc = np.zeros(3)
-                for dx in offsets:
-                    for dy in offsets:
-                        acc += couleur_pixel(x + dx, y + dy, scene_objs)
-                col = acc * inv_n2
-            img[hauteur - j - 1, i] = np.clip(col, 0., 1.)
+            img[hauteur - j - 1, i] = np.clip(couleur_pixel(x, y, scene_objs), 0., 1.)
+    dt_p1 = time.perf_counter() - t_p1
+
+    # Détection des contours
+    mask = np.zeros((hauteur, largeur), dtype=bool)
+    dv = np.abs(img[1:] - img[:-1]).max(axis=2) > seuil
+    dh = np.abs(img[:, 1:] - img[:, :-1]).max(axis=2) > seuil
+    mask[1:] |= dv
+    mask[:-1] |= dv
+    mask[:, 1:] |= dh
+    mask[:, :-1] |= dh
+
+    # Passe 2 : n x n rayons uniquement sur les pixels marqués
+    t_p2 = time.perf_counter()
+    for i, x in enumerate(xs):
+        for j, y in enumerate(ys):
+            if mask[hauteur - j - 1, i]:
+                img[hauteur - j - 1, i] = np.clip(_sample_grid(x, y, pas, n_aa, scene_objs), 0., 1.)
+    dt_p2 = time.perf_counter() - t_p2
 
     plt.imsave(fichier, img)
     dt = time.perf_counter() - t0
-    print(f"{fichier} (AA uniforme {n_aa}x{n_aa}) généré en {dt:.3f} s")
+    taux = 100.0 * float(mask.mean())
+    print(f"{fichier} (AA adaptatif {n_aa}x{n_aa}, {taux:.1f}% pixels) : {dt:.3f} s (p1={dt_p1:.3f}s, p2={dt_p2:.3f}s)")
     return dt
 
 
 if __name__ == "__main__":
-    rendu_aa_uniforme(n_aa=1, fichier=r"images\5-reflexions_ref.png")
-    rendu_aa_uniforme(n_aa=3, fichier=r"images\6-AA_uniforme.png")
+    t_a = rendu_aa_adaptatif(n_aa=3, largeur=400)
