@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 import math
 import time
 import matplotlib
@@ -10,6 +12,12 @@ C = np.array([0., 0.1, 1.1])
 Q = np.array([0., 0.3, 0.])
 r = float(w) / h
 S = (-1., -1. / r, 1., 1. / r)
+
+Light = {
+    "position": np.array([5., 5., 0.]),
+    "ambient": np.array([0.05, 0.05, 0.05]),
+    "diffuse": np.array([1., 1., 1.]),
+}
 
 
 def normalize(x):
@@ -32,25 +40,27 @@ def rayAt(ray, t):
     return ray["origin"] + t * ray["direction"]
 
 
-def create_Sphere(C_obj, R, i, ambient=(0.2, 0.2, 0.2)):
-    """Sphère de centre C_obj, rayon R, index i et couleur ambiante."""
+def create_Sphere(C_obj, R, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6)):
+    """Sphère avec composantes ambiante et diffuse."""
     return {
         "type": "sphere",
         "center": np.asarray(C_obj, dtype=float),
         "radius": float(R),
         "index": i,
         "ambient": np.asarray(ambient, dtype=float),
+        "diffuse": np.asarray(diffuse, dtype=float),
     }
 
 
-def create_Plane(P, n, i, ambient=(0.2, 0.2, 0.2)):
-    """Plan passant par P, de normale unitaire n, index i et couleur ambiante."""
+def create_Plane(P, n, i, ambient=(0.2, 0.2, 0.2), diffuse=(0.6, 0.6, 0.6)):
+    """Plan avec composantes ambiante et diffuse."""
     return {
         "type": "plane",
         "position": np.asarray(P, dtype=float),
         "normal": normalize(n),
         "index": i,
         "ambient": np.asarray(ambient, dtype=float),
+        "diffuse": np.asarray(diffuse, dtype=float),
     }
 
 
@@ -67,18 +77,14 @@ def intersect_Sphere(ray, sphere):
     """Intersection rayon-sphère : renvoie t > 0 ou np.inf."""
     O, D = ray["origin"], ray["direction"]
     OC = O - sphere["center"]
-    a = np.dot(D, D)
-    b = np.dot(D, OC)
+    a, b = np.dot(D, D), np.dot(D, OC)
     c = np.dot(OC, OC) - sphere["radius"] ** 2
     delta = b * b - a * c
     if delta < 0:
         return np.inf
     s = math.sqrt(delta)
-    t1 = (-b - s) / a
-    if t1 > 0:
-        return t1
-    t2 = (-b + s) / a
-    return t2 if t2 > 0 else np.inf
+    t1, t2 = (-b - s) / a, (-b + s) / a
+    return t1 if t1 > 0 else (t2 if t2 > 0 else np.inf)
 
 
 def intersect_Plane(ray, plane):
@@ -99,6 +105,14 @@ def intersect_Scene(ray, obj):
     return np.inf
 
 
+def eclairage(obj, light, P):
+    """Modèle diffus de Lambert (formule 3.1)."""
+    N = get_Normal(obj, P)
+    l = normalize(light["position"] - P)
+    ndotl = max(np.dot(l, N), 0.)
+    return obj["ambient"] * light["ambient"] + obj["diffuse"] * light["diffuse"] * ndotl
+
+
 def trace_ray(ray, scene_objs):
     """Renvoie (obj, P, N, col_ray) pour l'intersection la plus proche, ou None."""
     obj_min, t_min = None, np.inf
@@ -110,19 +124,19 @@ def trace_ray(ray, scene_objs):
         return None
     P = rayAt(ray, t_min)
     N = get_Normal(obj_min, P)
-    return obj_min, P, N, obj_min["ambient"]
+    return obj_min, P, N, eclairage(obj_min, Light, P)
 
 
 def build_scene():
     return [
-        create_Plane([0, -0.5, 0], [0, 1, 0], 0, ambient=[0.35, 0.35, 0.40]),
-        create_Sphere([0.10, 0, -1], 0.5, 1, ambient=[0.10, 0.25, 0.60]),
-        create_Sphere([-0.95, -0.15, -1.5], 0.35, 2, ambient=[0.60, 0.15, 0.15]),
-        create_Sphere([0.72, -0.3, -0.45], 0.2, 3, ambient=[0.60, 0.45, 0.10]),
+        create_Plane([0, -0.5, 0], [0, 1, 0], 0, [0.35, 0.35, 0.40], [0.75, 0.75, 0.80]),
+        create_Sphere([0.10, 0, -1], 0.5, 1, [0.10, 0.25, 0.60], [0.10, 0.25, 0.85]),
+        create_Sphere([-0.95, -0.15, -1.5], 0.35, 2, [0.60, 0.15, 0.15], [0.85, 0.15, 0.12]),
+        create_Sphere([0.72, -0.3, -0.45], 0.2, 3, [0.60, 0.45, 0.10], [0.95, 0.65, 0.10]),
     ]
 
 
-def rendu_ambiant(fichier=r"images\1-rendu_image_ambiant.png"):
+def rendu_lambert(fichier=r"images\2-lambert.png"):
     t0 = time.perf_counter()
     scene_objs = build_scene()
     img = np.zeros((h, w, 3))
@@ -137,4 +151,4 @@ def rendu_ambiant(fichier=r"images\1-rendu_image_ambiant.png"):
 
 
 if __name__ == "__main__":
-    rendu_ambiant()
+    rendu_lambert()
