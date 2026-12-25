@@ -180,6 +180,11 @@ def compute_reflection(rayTest, depth_max_val, col, scene_objs):
     return col
 
 
+def couleur_pixel(x, y, scene_objs):
+    ray = create_Ray(C, np.array([x, y, 0.]) - C)
+    return compute_reflection(ray, depth_max, np.zeros(3), scene_objs)
+
+
 def build_scene():
     blanc = [1., 1., 1.]
     return [
@@ -190,18 +195,37 @@ def build_scene():
     ]
 
 
-def rendu_reflexions(fichier=r"images\5-reflexions.png"):
+def rendu_aa_uniforme(fichier=r"images\6-AA_uniforme.png", n_aa=3, largeur=w):
     t0 = time.perf_counter()
+    hauteur = largeur * 3 // 4
+    ratio = float(largeur) / hauteur
+    S_loc = (-1., -1. / ratio, 1., 1. / ratio)
+    xs = np.linspace(S_loc[0], S_loc[2], largeur)
+    ys = np.linspace(S_loc[1], S_loc[3], hauteur)
+    pas = xs[1] - xs[0]
+    offsets = [((k + 0.5) / n_aa - 0.5) * pas for k in range(n_aa)] if n_aa > 1 else [0.0]
+    inv_n2 = 1.0 / (len(offsets) ** 2)
+
     scene_objs = build_scene()
-    img = np.zeros((h, w, 3))
-    for i, x in enumerate(np.linspace(S[0], S[2], w)):
-        for j, y in enumerate(np.linspace(S[1], S[3], h)):
-            ray = create_Ray(C, np.array([x, y, 0.]) - C)
-            col = compute_reflection(ray, depth_max, np.zeros(3), scene_objs)
-            img[h - j - 1, i] = np.clip(col, 0., 1.)
+    img = np.zeros((hauteur, largeur, 3))
+    for i, x in enumerate(xs):
+        for j, y in enumerate(ys):
+            if n_aa <= 1:
+                col = couleur_pixel(x, y, scene_objs)
+            else:
+                acc = np.zeros(3)
+                for dx in offsets:
+                    for dy in offsets:
+                        acc += couleur_pixel(x + dx, y + dy, scene_objs)
+                col = acc * inv_n2
+            img[hauteur - j - 1, i] = np.clip(col, 0., 1.)
+
     plt.imsave(fichier, img)
-    print(f"{fichier} généré en {time.perf_counter() - t0:.3f} s")
+    dt = time.perf_counter() - t0
+    print(f"{fichier} (AA uniforme {n_aa}x{n_aa}) généré en {dt:.3f} s")
+    return dt
 
 
 if __name__ == "__main__":
-    rendu_reflexions()
+    rendu_aa_uniforme(n_aa=1, fichier=r"images\5-reflexions_ref.png")
+    rendu_aa_uniforme(n_aa=3, fichier=r"images\6-AA_uniforme.png")
